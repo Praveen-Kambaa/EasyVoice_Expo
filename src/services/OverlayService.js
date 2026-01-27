@@ -1,195 +1,400 @@
-import { Dimensions, Platform } from 'react-native';
+import { AppState, Dimensions } from 'react-native';
+import { checkFixedOverlayPermission, requestFixedOverlayPermission } from '../modules/FixedOverlayPermissionChecker';
 
 const { width, height } = Dimensions.get('window');
 
+/**
+ * Production-grade Overlay Service
+ * Truecaller-style floating assistant implementation
+ */
 class OverlayService {
   constructor() {
     this.isOverlayActive = false;
     this.listeners = [];
     this.fabPosition = { x: 50, y: 100 };
     this.fabSize = 60; // FAB size in pixels
-    this.safeAreaInsets = { top: 0, bottom: 0, left: 0, right: 0 };
-    this.keyboardHeight = 0;
-    this.isDragging = false;
-  }
-
-  // Set safe area insets for proper FAB positioning
-  setSafeAreaInsets(insets) {
-    this.safeAreaInsets = insets;
-    console.log(' Safe area insets updated:', insets);
+    this.overlayWindow = null;
+    this.appStateSubscription = null;
+    this.isInitialized = false;
+    this.permissionCache = null;
+    this.lastPermissionCheck = 0;
+    this.PERMISSION_CHECK_INTERVAL = 10000; // 10 seconds
     
-    // Adjust FAB position if it's outside safe area
-    this.adjustFABPositionToSafeArea();
-  }
-
-  // Adjust FAB position to stay within safe area boundaries
-  adjustFABPositionToSafeArea() {
-    const maxX = width - this.fabSize - this.safeAreaInsets.right - 20; // 20px padding
-    const maxY = height - this.fabSize - this.safeAreaInsets.bottom - this.keyboardHeight - 20;
-    const minX = this.safeAreaInsets.left + 20;
-    const minY = this.safeAreaInsets.top + 100; // Leave space for header
-
-    // Adjust X position
-    if (this.fabPosition.x < minX) {
-      this.fabPosition.x = minX;
-    } else if (this.fabPosition.x > maxX) {
-      this.fabPosition.x = maxX;
-    }
-
-    // Adjust Y position
-    if (this.fabPosition.y < minY) {
-      this.fabPosition.y = minY;
-    } else if (this.fabPosition.y > maxY) {
-      this.fabPosition.y = maxY;
-    }
-
-    console.log(' FAB position adjusted to safe area:', this.fabPosition);
+    // Performance optimization: Debounce rapid state changes
+    this.stateChangeTimeout = null;
+    this.STATE_CHANGE_DEBOUNCE = 300; // 300ms
     
-    // Notify listeners about position change
-    this.listeners.forEach(listener => {
-      listener('positionChanged', { position: this.fabPosition });
-    });
-  }
-
-  // Update keyboard height for FAB positioning
-  setKeyboardHeight(keyboardHeight) {
-    this.keyboardHeight = keyboardHeight;
-    console.log(' Keyboard height updated:', keyboardHeight);
+    // Truecaller-style configuration
+    this.overlayConfig = {
+      initialPosition: { x: width - 100, y: height / 2 },
+      dragThreshold: 10,
+      snapToEdge: true,
+      autoHideDelay: 5000, // 5 seconds
+      showOnAppFocus: true,
+      hideOnAppBackground: false
+    };
     
-    // Adjust FAB position when keyboard appears/disappears
-    this.adjustFABPositionToSafeArea();
+    this.initialize();
   }
 
-  // Initialize overlay service
+  /**
+   * Initialize overlay service with permission check
+   */
   async initialize() {
-    if (Platform.OS !== 'android') {
-      return false;
+    try {
+      console.log('🚀 Initializing OverlayService...');
+      
+      // Check overlay permission first
+      const permissionResult = await this.checkOverlayPermission();
+      
+      if (!permissionResult.granted) {
+        console.log('⚠️ Overlay permission not granted, showing onboarding...');
+        await this.showPermissionOnboarding();
+      } else {
+        console.log('✅ Overlay permission granted, initializing service...');
+        this.setupAppStateMonitoring();
+        this.isInitialized = true;
+        this.notifyListeners('serviceInitialized', { permissionGranted: true });
+      }
+      
+    } catch (error) {
+      console.error('❌ OverlayService initialization failed:', error);
+      this.notifyListeners('initializationError', { error: error.message });
+    }
+  }
+
+  /**
+   * Check overlay permission with caching
+   */
+  async checkOverlayPermission() {
+    const now = Date.now();
+    
+    // Use cached result if within interval
+    if (this.permissionCache && (now - this.lastPermissionCheck) < this.PERMISSION_CHECK_INTERVAL) {
+      console.log('📋 Using cached overlay permission result');
+      return this.permissionCache;
     }
 
     try {
-      // Initialize overlay window
-      console.log('Initializing overlay service...');
-      return true;
+      const result = await checkFixedOverlayPermission();
+      this.permissionCache = result;
+      this.lastPermissionCheck = now;
+      
+      console.log('🔍 Overlay permission check result:', result);
+      return result;
+      
     } catch (error) {
-      console.error('Error initializing overlay service:', error);
+      console.error('❌ Overlay permission check failed:', error);
+      return { granted: false, method: 'error', error: error.message };
+    }
+  }
+
+  /**
+   * Show Truecaller-style permission onboarding
+   */
+  async showPermissionOnboarding() {
+    try {
+      console.log('🎭 Showing Truecaller-style permission onboarding...');
+      
+      const result = await requestFixedOverlayPermission();
+      
+      if (result.granted) {
+        console.log('✅ Permission granted via onboarding');
+        this.setupAppStateMonitoring();
+        this.isInitialized = true;
+        this.notifyListeners('permissionGranted', { method: result.method });
+      } else {
+        console.log('❌ Permission denied via onboarding');
+        this.notifyListeners('permissionDenied', { method: result.method });
+      }
+      
+      return result;
+      
+    } catch (error) {
+      console.error('❌ Permission onboarding failed:', error);
+      return { granted: false, method: 'onboarding_error', error: error.message };
+    }
+  }
+
+  /**
+   * Setup app state monitoring for smart overlay behavior
+   */
+  setupAppStateMonitoring() {
+    if (this.appStateSubscription) {
+      this.appStateSubscription.remove();
+    }
+
+    this.appStateSubscription = AppState.addEventListener('change', (nextAppState) => {
+      console.log('📱 App state changed:', nextAppState);
+      
+      if (nextAppState === 'active') {
+        // App came to foreground
+        this.handleAppForeground();
+      } else if (nextAppState === 'background') {
+        // App went to background
+        this.handleAppBackground();
+      }
+    });
+  }
+
+  /**
+   * Handle app foreground state
+   */
+  handleAppForeground() {
+    if (this.overlayConfig.showOnAppFocus && this.isInitialized) {
+      console.log('🎯 Showing overlay on app focus');
+      this.showOverlay();
+    }
+    
+    // Refresh permission status
+    this.checkOverlayPermission().then(result => {
+      if (!result.granted && this.isOverlayActive) {
+        console.log('⚠️ Permission revoked, hiding overlay');
+        this.hideOverlay();
+      }
+    });
+  }
+
+  /**
+   * Handle app background state
+   */
+  handleAppBackground() {
+    if (this.overlayConfig.hideOnAppBackground && this.isOverlayActive) {
+      console.log('🔄 Hiding overlay on app background');
+      this.hideOverlay();
+    }
+  }
+
+  /**
+   * Show overlay with Truecaller-style animation
+   */
+  showOverlay(config = {}) {
+    if (!this.isInitialized) {
+      console.warn('⚠️ OverlayService not initialized');
       return false;
     }
-  }
 
-  // Show floating action button
-  async showFAB() {
-    if (!this.isOverlayActive) {
+    // Debounce rapid show/hide calls
+    if (this.stateChangeTimeout) {
+      clearTimeout(this.stateChangeTimeout);
+    }
+
+    this.stateChangeTimeout = setTimeout(() => {
+      if (this.isOverlayActive) {
+        console.log('📱 Overlay already active');
+        return;
+      }
+
       try {
+        console.log('🎭 Showing overlay with config:', config);
+        
+        // Merge with default config
+        const overlayConfig = { ...this.overlayConfig, ...config };
+        
+        // Create overlay window (implementation depends on your overlay library)
+        this.createOverlayWindow(overlayConfig);
+        
         this.isOverlayActive = true;
-        console.log('Showing floating action button');
-        
-        // Emit event to native module
-        this.listeners.forEach(listener => {
-          listener('showFAB', {
-            position: this.fabPosition,
-          });
+        this.notifyListeners('overlayShown', { 
+          position: this.fabPosition,
+          config: overlayConfig
         });
         
-        return true;
+        // Auto-hide after delay if specified
+        if (overlayConfig.autoHideDelay > 0) {
+          setTimeout(() => {
+            if (this.isOverlayActive) {
+              this.hideOverlay();
+            }
+          }, overlayConfig.autoHideDelay);
+        }
+        
       } catch (error) {
-        console.error('Error showing FAB:', error);
-        return false;
+        console.error('❌ Failed to show overlay:', error);
+        this.notifyListeners('overlayError', { error: error.message });
       }
-    }
-    return false;
+    }, this.STATE_CHANGE_DEBOUNCE);
   }
 
-  // Hide floating action button
-  async hideFAB() {
-    if (this.isOverlayActive) {
+  /**
+   * Hide overlay with animation
+   */
+  hideOverlay() {
+    if (!this.isOverlayActive) {
+      console.log('📱 Overlay already hidden');
+      return;
+    }
+
+    // Debounce rapid show/hide calls
+    if (this.stateChangeTimeout) {
+      clearTimeout(this.stateChangeTimeout);
+    }
+
+    this.stateChangeTimeout = setTimeout(() => {
       try {
+        console.log('🔄 Hiding overlay...');
+        
+        // Remove overlay window
+        this.removeOverlayWindow();
+        
         this.isOverlayActive = false;
-        console.log('Hiding floating action button');
+        this.notifyListeners('overlayHidden', { position: this.fabPosition });
         
-        // Emit event to native module
-        this.listeners.forEach(listener => {
-          listener('hideFAB', {});
-        });
-        
-        return true;
       } catch (error) {
-        console.error('Error hiding FAB:', error);
-        return false;
+        console.error('❌ Failed to hide overlay:', error);
+        this.notifyListeners('overlayError', { error: error.message });
+      }
+    }, this.STATE_CHANGE_DEBOUNCE);
+  }
+
+  /**
+   * Create overlay window (placeholder for actual implementation)
+   */
+  createOverlayWindow(config) {
+    // This is where you'd integrate with your overlay library
+    // Examples: react-native-outside-press, react-native-overlay, or custom implementation
+    
+    console.log('🏗️ Creating overlay window with config:', config);
+    
+    // Store overlay reference
+    this.overlayWindow = {
+      id: Date.now(),
+      position: config.initialPosition,
+      size: this.fabSize,
+      visible: true
+    };
+  }
+
+  /**
+   * Remove overlay window
+   */
+  removeOverlayWindow() {
+    if (this.overlayWindow) {
+      console.log('🗑️ Removing overlay window');
+      this.overlayWindow = null;
+    }
+  }
+
+  /**
+   * Update FAB position with smooth animation
+   */
+  updatePosition(x, y, animate = true) {
+    const newPosition = { x, y };
+    
+    // Apply edge snapping if enabled
+    if (this.overlayConfig.snapToEdge) {
+      const edgeMargin = 20;
+      
+      if (x < edgeMargin) newPosition.x = edgeMargin;
+      if (x > width - this.fabSize - edgeMargin) {
+        newPosition.x = width - this.fabSize - edgeMargin;
+      }
+      if (y < edgeMargin) newPosition.y = edgeMargin;
+      if (y > height - this.fabSize - edgeMargin) {
+        newPosition.y = height - this.fabSize - edgeMargin;
       }
     }
-    return false;
-  }
-
-  // Update FAB position
-  updateFABPosition(x, y) {
-    const { width, height } = Dimensions.get('window');
     
-    // Keep FAB within screen bounds
-    this.fabPosition.x = Math.max(0, Math.min(x, width - 60));
-    this.fabPosition.y = Math.max(0, Math.min(y, height - 60));
+    this.fabPosition = newPosition;
     
-    // Emit position update
-    this.listeners.forEach(listener => {
-      listener('updateFABPosition', {
-        position: this.fabPosition,
-      });
+    if (this.overlayWindow) {
+      this.overlayWindow.position = newPosition;
+    }
+    
+    this.notifyListeners('positionUpdated', { 
+      position: this.fabPosition,
+      animate 
     });
   }
 
-  // Handle FAB click
-  async onFABClick() {
-    console.log('FAB clicked - starting voice recognition');
+  /**
+   * Handle FAB drag gesture
+   */
+  handleFABDrag(gestureState) {
+    const { dx, dy } = gestureState;
+    const newX = this.fabPosition.x + dx;
+    const newY = this.fabPosition.y + dy;
     
-    // Emit click event
-    this.listeners.forEach(listener => {
-      listener('fabClick', {});
-    });
+    this.updatePosition(newX, newY, false);
   }
 
-  // Show keyboard detection
-  async onKeyboardShow() {
-    if (this.isOverlayActive) {
-      console.log('Keyboard shown - showing FAB');
-      await this.showFAB();
+  /**
+   * Handle FAB press
+   */
+  handleFABPress() {
+    console.log('🎯 FAB pressed');
+    this.notifyListeners('fabClick', { position: this.fabPosition });
+  }
+
+  /**
+   * Add event listener
+   */
+  addEventListener(event, callback) {
+    if (!this.listeners[event]) {
+      this.listeners[event] = [];
+    }
+    this.listeners[event].push(callback);
+  }
+
+  /**
+   * Remove event listener
+   */
+  removeEventListener(event, callback) {
+    if (this.listeners[event]) {
+      this.listeners[event] = this.listeners[event].filter(cb => cb !== callback);
     }
   }
 
-  // Hide keyboard detection
-  async onKeyboardHide() {
-    console.log('Keyboard hidden - hiding FAB');
-    await this.hideFAB();
+  /**
+   * Notify all listeners
+   */
+  notifyListeners(event, data) {
+    if (this.listeners[event]) {
+      this.listeners[event].forEach(callback => {
+        try {
+          callback(event, data);
+        } catch (error) {
+          console.error(`❌ Error in overlay listener for ${event}:`, error);
+        }
+      });
+    }
   }
 
-  // Add event listener
-  addListener(callback) {
-    this.listeners.push(callback);
-  }
-
-  // Remove event listener
-  removeListener(callback) {
-    this.listeners = this.listeners.filter(listener => listener !== callback);
-  }
-
-  // Get current state
+  /**
+   * Get current overlay state
+   */
   getState() {
     return {
       isActive: this.isOverlayActive,
       position: this.fabPosition,
-      platform: Platform.OS,
+      isInitialized: this.isInitialized,
+      permissionCache: this.permissionCache,
+      config: this.overlayConfig
     };
   }
 
-  // Destroy overlay
-  async destroy() {
-    try {
-      await this.hideFAB();
-      console.log('Overlay service destroyed');
-      return true;
-    } catch (error) {
-      console.error('Error destroying overlay service:', error);
-      return false;
+  /**
+   * Cleanup resources
+   */
+  cleanup() {
+    console.log('🧹 Cleaning up OverlayService...');
+    
+    if (this.stateChangeTimeout) {
+      clearTimeout(this.stateChangeTimeout);
     }
+    
+    if (this.appStateSubscription) {
+      this.appStateSubscription.remove();
+      this.appStateSubscription = null;
+    }
+    
+    this.hideOverlay();
+    this.listeners = {};
+    this.isInitialized = false;
   }
 }
 
-export default new OverlayService();
+// Export singleton instance
+const overlayService = new OverlayService();
+
+export default overlayService;

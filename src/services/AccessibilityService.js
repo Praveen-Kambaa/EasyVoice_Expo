@@ -1,5 +1,8 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Alert, AppState, Linking, Platform } from 'react-native';
+import {
+    checkOverlayPermission
+} from '../modules/ExpoPermissionModule';
 import NativeTextInjection from './NativeTextInjection';
 
 class AccessibilityService {
@@ -16,6 +19,7 @@ class AccessibilityService {
     this.debounceTimeout = null;
     this.DEBOUNCE_DELAY = 1000; // 1 second debounce
     this.isCheckingPermissions = false; // Prevent infinite loops
+    this.permissionCleanupListener = null; // Cleanup function for permission re-check listener
   }
 
   // Debounced permission check to prevent infinite loops
@@ -203,6 +207,146 @@ class AccessibilityService {
       console.error('Error loading service state:', error);
     }
     return null;
+  }
+
+  // Truecaller-style overlay permission request
+  async requestOverlayPermission() {
+    try {
+      console.log('🎭 Starting Truecaller-style permission request with re-check...');
+      
+      // Use the new requestPermissionWithRecheck method
+      const result = await requestPermissionWithRecheck((permissionResult) => {
+        console.log('🔄 Permission re-check callback:', permissionResult);
+        
+        // Update cache when permission is re-checked
+        this.overlayPermissionCache = permissionResult.granted;
+        this.lastPermissionCheck = Date.now();
+        
+        // Notify listeners about permission change
+        this.listeners.forEach(listener => {
+          listener('permissionChanged', {
+            overlay: permissionResult.granted,
+            accessibility: this.isEnabled,
+            timestamp: Date.now(),
+            source: 'app_return_recheck',
+            method: permissionResult.method,
+            user_action_required: permissionResult.user_action_required
+          });
+        });
+        
+        // If permission was granted after returning from settings, initialize overlay
+        if (permissionResult.granted) {
+          console.log('✅ Permission granted after settings return, initializing overlay...');
+          this.initializeOverlay().catch(error => {
+            console.error('❌ Failed to initialize overlay after permission grant:', error);
+          });
+        }
+      });
+      
+      console.log('📱 Permission request result:', result);
+      
+      // Update cache after initial request
+      this.overlayPermissionCache = result.granted;
+      this.lastPermissionCheck = Date.now();
+      
+      // Notify listeners about initial request
+      this.listeners.forEach(listener => {
+        listener('permissionChanged', {
+          overlay: result.granted,
+          accessibility: this.isEnabled,
+          timestamp: Date.now(),
+          source: 'permission_request',
+          method: result.method,
+          user_action_required: result.user_action_required,
+          onboarding_completed: result.onboarding_completed
+        });
+      });
+      
+      // Store cleanup function for later use
+      if (result.cleanup_listener) {
+        this.permissionCleanupListener = result.cleanup_listener;
+      }
+      
+      return result;
+    } catch (error) {
+      console.error('❌ Permission request failed:', error);
+      return { granted: false, method: 'error', error: error.message };
+    }
+  }
+
+  // Initialize system-wide assistant with Truecaller-style flow
+  async initializeSystemAssistant() {
+    try {
+      console.log('🚀 Initializing System-Wide Assistant...');
+      
+      // Check overlay permission first
+      const permissionResult = await this.checkOverlayPermission();
+      
+      if (!permissionResult.granted) {
+        console.log('⚠️ Overlay permission required for System-Wide Assistant');
+        
+        // Show Truecaller-style onboarding
+        const onboardingResult = await this.requestOverlayPermission();
+        
+        if (onboardingResult.granted) {
+          console.log('✅ Permission granted, initializing overlay...');
+          await this.initializeOverlay();
+        } else {
+          console.log('❌ Permission denied, System-Wide Assistant unavailable');
+          return { success: false, reason: 'permission_denied' };
+        }
+      } else {
+        console.log('✅ Permission already granted, initializing overlay...');
+        await this.initializeOverlay();
+      }
+      
+      return { success: true, reason: 'initialized' };
+      
+    } catch (error) {
+      console.error('❌ System-Wide Assistant initialization failed:', error);
+      return { success: false, reason: 'initialization_error', error: error.message };
+    }
+  }
+
+  // Initialize overlay service
+  async initializeOverlay() {
+    try {
+      console.log('🎭 Initializing overlay service...');
+      
+      // Setup overlay service listeners
+      OverlayService.addEventListener('overlayShown', (event, data) => {
+        console.log('📱 Overlay shown:', data);
+        this.listeners.forEach(listener => {
+          listener('overlayShown', data);
+        });
+      });
+      
+      OverlayService.addEventListener('overlayHidden', (event, data) => {
+        console.log('📱 Overlay hidden:', data);
+        this.listeners.forEach(listener => {
+          listener('overlayHidden', data);
+        });
+      });
+      
+      OverlayService.addEventListener('fabClick', (event, data) => {
+        console.log('🎯 FAB clicked:', data);
+        this.listeners.forEach(listener => {
+          listener('fabClick', data);
+        });
+      });
+      
+      // Show initial overlay
+      OverlayService.showOverlay({
+        autoHideDelay: 0, // Don't auto-hide initially
+        showOnAppFocus: true
+      });
+      
+      console.log('✅ Overlay service initialized successfully');
+      
+    } catch (error) {
+      console.error('❌ Overlay service initialization failed:', error);
+      throw error;
+    }
   }
 
   // Check if accessibility service is enabled
@@ -713,6 +857,38 @@ class AccessibilityService {
     this.overlayPermissionCache = null;
     this.lastPermissionCheck = 0;
     console.log('Permission cache cleared');
+  }
+
+  // Cleanup method to properly remove listeners
+  cleanup() {
+    console.log('🧹 Cleaning up AccessibilityService...');
+    
+    // Clear permission re-check listener
+    if (this.permissionCleanupListener) {
+      this.permissionCleanupListener();
+      this.permissionCleanupListener = null;
+    }
+    
+    // Clear app state subscription
+    if (this.appStateSubscription) {
+      this.appStateSubscription.remove();
+      this.appStateSubscription = null;
+    }
+    
+    // Clear debounce timeout
+    if (this.debounceTimeout) {
+      clearTimeout(this.debounceTimeout);
+      this.debounceTimeout = null;
+    }
+    
+    // Clear listeners
+    this.listeners = [];
+    
+    // Clear cache
+    this.overlayPermissionCache = null;
+    this.lastPermissionCheck = 0;
+    
+    console.log('✅ AccessibilityService cleanup completed');
   }
 }
 

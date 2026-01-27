@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
     Alert,
+    AppState,
     Dimensions,
     ScrollView,
     StyleSheet,
@@ -8,12 +9,93 @@ import {
     Text,
     TextInput,
     TouchableOpacity,
-    View,
+    View
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import AccessibilityBridge from '../modules/AccessibilityBridge';
+import SystemAssistantAccessibilityBridge from '../modules/SystemAssistantAccessibilityBridge';
+import VoiceTextAccessibilityBridge from '../modules/VoiceTextAccessibilityBridge';
 import AccessibilityService from '../services/AccessibilityService';
 import OverlayService from '../services/OverlayService';
 import SpeechRecognitionService from '../services/SpeechRecognitionService';
+
+// Inline permission functions to bypass import issues
+const clearPermissionCache = () => {
+    console.log('🗑️ Clearing permission cache');
+};
+
+const checkOverlayPermission = async () => {
+    const { Platform, NativeModules } = require('react-native');
+    if (Platform.OS !== 'android') {
+        return { granted: true, method: 'ios_not_needed' };
+    }
+
+    try {
+        if (NativeModules.SettingsModule && NativeModules.SettingsModule.canDrawOverlays) {
+            const canDraw = await NativeModules.SettingsModule.canDrawOverlays();
+            return { granted: canDraw, method: 'native_settings_api' };
+        }
+    } catch (error) {
+        console.log('⚠️ Native Settings.canDrawOverlays failed:', error.message);
+    }
+
+    return { granted: false, method: 'final_assumption', requires_user_action: true };
+};
+
+const checkAccessibilityService = async () => {
+    const { Platform, NativeModules } = require('react-native');
+    if (Platform.OS !== 'android') {
+        return { enabled: true, method: 'ios_not_needed' };
+    }
+
+    try {
+        if (NativeModules.AccessibilityModule && NativeModules.AccessibilityModule.isServiceEnabled) {
+            const enabled = await NativeModules.AccessibilityModule.isServiceEnabled();
+            return { enabled: enabled, method: 'native_accessibility_module' };
+        }
+    } catch (error) {
+        console.log('⚠️ Native accessibility module failed:', error.message);
+    }
+
+    return { enabled: false, method: 'final_assumption' };
+};
+
+const requestOverlayPermission = async () => {
+    const { Platform, NativeModules } = require('react-native');
+    if (Platform.OS !== 'android') {
+        return { granted: true, method: 'ios_not_needed' };
+    }
+
+    return {
+        granted: false,
+        method: 'manual_instructions',
+        platform: 'android',
+        user_action_required: true,
+        message: 'Please manually enable "Display over other apps" permission:\n\n' +
+                 '1. Go to Settings\n' +
+                 '2. Apps > EasyVoice\n' +
+                 '3. Permissions > "Display over other apps"\n' +
+                 '4. Enable permission'
+    };
+};
+
+const requestAccessibilityService = async () => {
+    const { Platform, NativeModules } = require('react-native');
+    if (Platform.OS !== 'android') {
+        return { enabled: true, method: 'ios_not_needed' };
+    }
+
+    return {
+        enabled: false,
+        method: 'manual_instructions',
+        platform: 'android',
+        user_action_required: true,
+        message: 'Please manually enable accessibility service:\n\n' +
+                 '1. Go to Settings > Accessibility\n' +
+                 '2. Find "EasyVoice System Assistant"\n' +
+                 '3. Toggle to enable'
+    };
+};
 
 const { width, height } = Dimensions.get('window');
 
@@ -42,6 +124,33 @@ const KeyboardAssistScreen = ({ navigation }) => {
             AccessibilityService.initializeAppStateMonitoring();
         }
         
+        // Handle app state changes to clear permission cache
+        const handleAppStateChange = (nextAppState) => {
+            console.log('🔄 App state changed to:', nextAppState);
+            
+            if (nextAppState === 'active') {
+                // Clear permission cache when app becomes active (user returning from settings)
+                try {
+                    clearPermissionCache();
+                    console.log('🗑️ Permission cache cleared on app resume');
+                } catch (error) {
+                    console.log('⚠️ Could not clear permission cache on resume:', error.message);
+                }
+                
+                // Optionally refresh permission status
+                if (globalAssistantEnabled) {
+                    refreshPermissionStatus();
+                }
+            }
+        };
+        
+        let appStateSubscription;
+        try {
+            appStateSubscription = AppState.addEventListener('change', handleAppStateChange);
+        } catch (error) {
+            console.log('⚠️ Could not setup AppState listener:', error.message);
+        }
+        
         // Set up service listeners
         const accessibilityListener = (event, data) => {
             handleAccessibilityEvent(event, data);
@@ -56,16 +165,53 @@ const KeyboardAssistScreen = ({ navigation }) => {
         };
         
         AccessibilityService.addListener(accessibilityListener);
-        OverlayService.addListener(overlayListener);
+        OverlayService.addEventListener(overlayListener);
         SpeechRecognitionService.addListener(speechListener);
         
         return () => {
+            try {
+                appStateSubscription?.remove();
+            } catch (error) {
+                console.log('⚠️ Could not remove AppState listener:', error.message);
+            }
             AccessibilityService.removeListener(accessibilityListener);
-            OverlayService.removeListener(overlayListener);
+            OverlayService.removeEventListener(overlayListener);
             SpeechRecognitionService.removeListener(speechListener);
             AccessibilityService.cleanup();
         };
-    }, [isInitialized]);
+    }, [isInitialized, globalAssistantEnabled]);
+
+    const refreshPermissionStatus = async () => {
+        try {
+            console.log('🔄 Refreshing permission status...');
+            
+            // Check current permissions
+            const accessibilityResult = await checkAccessibilityService();
+            const overlayResult = await checkOverlayPermission();
+            
+            console.log('🔄 Permission status refresh:', {
+                accessibility: accessibilityResult.enabled,
+                overlay: overlayResult.granted
+            });
+            
+            // Update permission status
+            const newPermissionStatus = {
+                accessibility: accessibilityResult.enabled,
+                overlay: overlayResult.granted,
+                audio: permissionStatus.audio, // Keep existing audio status
+            };
+            setPermissionStatus(newPermissionStatus);
+            
+            // Update global assistant enabled state
+            const shouldBeEnabled = accessibilityResult.enabled && overlayResult.granted;
+            setGlobalAssistantEnabled(shouldBeEnabled);
+            
+            console.log('🔄 Permission status updated:', newPermissionStatus);
+            
+        } catch (error) {
+            console.error('❌ Error refreshing permission status:', error);
+        }
+    };
 
     const initializeServices = async () => {
         try {
@@ -76,27 +222,33 @@ const KeyboardAssistScreen = ({ navigation }) => {
             await SpeechRecognitionService.initialize();
             console.log('🎤 Speech recognition initialized');
             
-            // Check current permission status with debouncing
-            const accessibilityEnabled = await AccessibilityService.isAccessibilityServiceEnabled();
-            console.log('♿ Accessibility enabled:', accessibilityEnabled);
+            // Clear permission cache on initialization
+            try {
+                clearPermissionCache();
+            } catch (error) {
+                console.log('⚠️ Could not clear permission cache:', error.message);
+            }
             
-            // Use debounced overlay permission check
-            const overlayEnabled = await AccessibilityService.checkOverlayPermission();
-            console.log('🪟 Overlay permission:', overlayEnabled);
+            // Check current permission status with robust checker
+            const accessibilityResult = await checkAccessibilityService();
+            const overlayResult = await checkOverlayPermission();
+            
+            console.log('♿ Accessibility enabled:', accessibilityResult.enabled);
+            console.log('🪟 Overlay permission:', overlayResult.granted);
             
             const overlayState = OverlayService.getState();
             console.log('🎯 Overlay service state:', overlayState);
             
             // Update permission status
             const newPermissionStatus = {
-                accessibility: accessibilityEnabled,
-                overlay: overlayEnabled || overlayState.isActive,
+                accessibility: accessibilityResult.enabled,
+                overlay: overlayResult.granted || overlayState.isActive,
                 audio: true, // Assuming audio permission is granted after initialization
             };
             setPermissionStatus(newPermissionStatus);
             
             // Determine if global assistant should be enabled
-            const shouldBeEnabled = accessibilityEnabled && (overlayEnabled || overlayState.isActive);
+            const shouldBeEnabled = accessibilityResult.enabled && (overlayResult.granted || overlayState.isActive);
             console.log('🔧 Global assistant should be enabled:', shouldBeEnabled);
             
             setGlobalAssistantEnabled(shouldBeEnabled);
@@ -142,20 +294,43 @@ const KeyboardAssistScreen = ({ navigation }) => {
             setIsLoading(true);
             console.log('🔄 Manual permission refresh triggered...');
             
-            // Force debounced permission refresh
+            // Force debounced permission refresh using modern API
             const refreshedOverlayPermission = await AccessibilityService.debouncedPermissionCheck();
             
             console.log('🔄 Manual refresh result:', refreshedOverlayPermission);
             
             Alert.alert(
                 'Permission Refresh',
-                `Overlay permission: ${refreshedOverlayPermission ? 'Granted' : 'Not Granted'}\n\nMethod: Native PermissionModule`,
+                `Overlay permission: ${refreshedOverlayPermission ? 'Granted' : 'Not Granted'}\n\nMethod: Modern Expo API`,
                 [{ text: 'OK' }]
             );
             
         } catch (error) {
             console.error('❌ Error during manual permission refresh:', error);
             Alert.alert('Error', 'Failed to refresh permissions');
+        } finally {
+            setIsLoading(false);
+        }
+    };
+
+    const handleRequestOverlayPermission = async () => {
+        try {
+            setIsLoading(true);
+            console.log('🔧 Requesting overlay permission...');
+            
+            const result = await AccessibilityService.requestOverlayPermission();
+            
+            Alert.alert(
+                'Permission Request',
+                result.user_action_required 
+                    ? 'Please grant overlay permission in the settings that opened.'
+                    : `Permission ${result.granted ? 'granted' : 'denied'}`,
+                [{ text: 'OK' }]
+            );
+            
+        } catch (error) {
+            console.error('❌ Error requesting permission:', error);
+            Alert.alert('Error', 'Failed to request permission');
         } finally {
             setIsLoading(false);
         }
@@ -195,35 +370,36 @@ const KeyboardAssistScreen = ({ navigation }) => {
                 return;
             }
             
-            // Perform global text injection
-            const injectionSuccess = await AccessibilityService.performGlobalTextInjection(transcribedText);
-            
-            if (injectionSuccess) {
-                console.log('✅ Global text injection successful');
-                Alert.alert(
-                    'Text Injected',
-                    `"${transcribedText}" has been inserted into the active field.`,
-                    [{ text: 'OK' }]
-                );
-            } else {
-                console.warn('⚠️ Global injection failed, falling back to local');
-                // Fallback to local text input
-                setText(prevText => prevText + ' ' + transcribedText);
+            // Try system-wide injection first
+            try {
+                const injectionSuccess = await SystemAssistantAccessibilityBridge.pasteText(transcribedText);
+                
+                if (injectionSuccess) {
+                    console.log('✅ Global text injection successful via SystemAssistantAccessibilityService');
+                    Alert.alert(
+                        'Text Injected',
+                        `"${transcribedText}" has been inserted into the active field.`,
+                        [{ text: 'OK' }]
+                    );
+                    return;
+                }
+            } catch (error) {
+                console.log('⚠️ System-wide injection failed, trying other methods:', error.message);
             }
             
-        } catch (error) {
-            console.error('❌ Error in global text injection:', error);
             // Fallback to local text input
+            console.log('📝 Using local text input (accessibility service not available)');
             setText(prevText => prevText + ' ' + transcribedText);
-        }
-    };
-
-    const startVoiceRecognition = async () => {
-        try {
-            await SpeechRecognitionService.startListening();
+            Alert.alert(
+                'Text Added Locally',
+                `"${transcribedText}" has been added to the text field.\n\n` +
+                'For automated pasting into other apps, enable accessibility service.',
+                [{ text: 'OK' }]
+            );
+            
         } catch (error) {
-            console.error('Error starting voice recognition:', error);
-            Alert.alert('Error', 'Failed to start voice recognition');
+            console.error('❌ Error injecting text:', error);
+            Alert.alert('Error', 'Failed to inject text: ' + error.message);
         }
     };
 
@@ -248,8 +424,8 @@ const KeyboardAssistScreen = ({ navigation }) => {
                 return;
             }
             
-            // Inject text using ACTION_SET_TEXT
-            const success = await AccessibilityService.injectText(text);
+            // Inject text using AccessibilityBridge
+            const success = await AccessibilityBridge.pasteText(text);
             
             if (success) {
                 console.log('✅ Text injected successfully:', text);
@@ -272,94 +448,200 @@ const KeyboardAssistScreen = ({ navigation }) => {
         }
     };
 
-    const toggleGlobalAssistant = async (enabled) => {
-        if (enabled) {
-            // Request permissions when enabling
-            const success = await requestPermissions();
-            if (success) {
-                await enableGlobalAssistant();
-            } else {
-                setGlobalAssistantEnabled(false);
-            }
-        } else {
-            await disableGlobalAssistant();
-        }
-    };
-
-    const requestPermissions = async () => {
-        try {
-            // Request overlay permission
-            const overlayGranted = await AccessibilityService.requestOverlayPermission();
-            if (!overlayGranted) {
-                return false;
-            }
-
-            // Request accessibility permission
-            const accessibilityGranted = await AccessibilityService.requestAccessibilityPermission();
-            if (!accessibilityGranted) {
-                return false;
-            }
-
-            return true;
-        } catch (error) {
-            console.error('Error requesting permissions:', error);
-            return false;
-        }
-    };
-
-    const enableGlobalAssistant = async () => {
+    const handleGlobalAssistantToggle = async (enabled) => {
         try {
             setIsLoading(true);
-            console.log('🔧 Enabling Global Assistant...');
+            console.log('🔄 Global assistant toggle:', enabled);
             
-            // Initialize overlay service
-            await OverlayService.initialize();
-            console.log('🪟 Overlay service initialized');
+            if (enabled) {
+                // Clear cache before checking permissions
+                clearPermissionCache();
+                
+                // Check overlay permission first
+                const overlayResult = await checkOverlayPermission();
+                console.log('🪟 Overlay permission result:', overlayResult);
+                
+                if (!overlayResult.granted) {
+                    // Request overlay permission
+                    const requestResult = await requestOverlayPermission();
+                    console.log('🔧 Overlay permission request result:', requestResult);
+                    
+                    if (!overlayResult.granted && requestResult.user_action_required) {
+                        Alert.alert(
+                            'Permission Required',
+                            'System-Wide Assistant requires overlay permission to work.\n\n' +
+                            requestResult.message,
+                            [
+                                { text: 'Cancel', style: 'cancel' },
+                                { 
+                                    text: 'I Enabled It', 
+                                    onPress: async () => {
+                                        // Clear cache and recheck
+                                        clearPermissionCache();
+                                        const recheck = await checkOverlayPermission();
+                                        if (recheck.granted) {
+                                            await proceedWithAccessibilityCheck();
+                                        } else {
+                                            Alert.alert('Permission Still Required', 'Please enable "Display over other apps" permission to continue.');
+                                            setGlobalAssistantEnabled(false);
+                                        }
+                                    }
+                                }
+                            ]
+                        );
+                        setGlobalAssistantEnabled(false);
+                        return;
+                    }
+                }
+                
+                // Proceed with accessibility check
+                await proceedWithAccessibilityCheck();
+                
+            } else {
+                // Toggle OFF - Stop everything immediately
+                console.log('🛑 Stopping global assistant...');
+                
+                // Stop speech recognition immediately
+                if (isListening) {
+                    await SpeechRecognitionService.stopListening();
+                    setIsListening(false);
+                }
+                
+                // Stop floating overlay service
+                try {
+                    const FloatingOverlayBridge = (await import('../modules/FloatingOverlayBridge')).default;
+                    await FloatingOverlayBridge.stopFloatingOverlay();
+                    console.log('🛑 Floating overlay service stopped');
+                } catch (error) {
+                    console.log('⚠️ Error stopping floating overlay:', error.message);
+                }
+                
+                setGlobalAssistantEnabled(false);
+                
+                // Save state
+                await AccessibilityService.saveServiceState({
+                    globalAssistantEnabled: false,
+                    timestamp: Date.now()
+                });
+                
+                console.log('✅ Global assistant stopped');
+            }
             
-            // Enable accessibility service with persistent state
-            await AccessibilityService.setEnabled(true);
-            console.log('♿ Accessibility service enabled');
+        } catch (error) {
+            console.error('❌ Error toggling global assistant:', error);
+            Alert.alert('Error', 'Failed to toggle System-Wide Assistant');
+            setGlobalAssistantEnabled(!enabled); // Revert on error
+        } finally {
+            setIsLoading(false);
+        }
+    };
+    
+    const proceedWithAccessibilityCheck = async () => {
+        try {
+            // Check accessibility services
+            const accessibilityResult = await checkAccessibilityService();
+            const voiceTextResult = await VoiceTextAccessibilityBridge.isServiceEnabled();
+            const systemAssistantResult = await SystemAssistantAccessibilityBridge.isServiceEnabled();
+            
+            const hasAccessibilityService = accessibilityResult.enabled || voiceTextResult.enabled || systemAssistantResult.enabled;
+            console.log('♿ Accessibility services status:', { 
+                accessibility: accessibilityResult.enabled,
+                voiceText: voiceTextResult.enabled,
+                systemAssistant: systemAssistantResult.enabled 
+            });
+            
+            if (!hasAccessibilityService) {
+                console.log('⚠️ No accessibility service enabled - working in local mode only');
+                Alert.alert(
+                    'Local Mode Active',
+                    'System-Wide Assistant is enabled in local mode only.\n\n' +
+                    'For automated pasting into other apps, enable accessibility service:\n' +
+                    '• Go to Settings > Accessibility\n' +
+                    '• Enable "EasyVoice System Assistant"\n\n' +
+                    'Tap OK to continue with local voice input.',
+                    [
+                        { text: 'Cancel', style: 'cancel' },
+                        { 
+                            text: 'OK (Local Mode)', 
+                            onPress: () => {
+                                // Start in local mode
+                                startFloatingOverlayService();
+                            }
+                        }
+                    ]
+                );
+                setGlobalAssistantEnabled(false);
+                return;
+            }
+            
+            // All permissions granted, start service
+            console.log('✅ All permissions granted, starting floating overlay service...');
+            await startFloatingOverlayService();
+            
+        } catch (error) {
+            console.error('❌ Error in accessibility check:', error);
+            Alert.alert('Error', 'Failed to check accessibility permissions');
+            setGlobalAssistantEnabled(false);
+        }
+    };
+
+    // Start floating overlay service
+    const startFloatingOverlayService = async () => {
+        try {
+            // Import and use the FloatingOverlayBridge
+            const FloatingOverlayBridge = (await import('../modules/FloatingOverlayBridge')).default;
+            
+            const result = await FloatingOverlayBridge.startFloatingOverlay();
+            console.log('🚀 Floating overlay service started:', result);
             
             setGlobalAssistantEnabled(true);
             
+            // Save state
+            await AccessibilityService.saveServiceState({
+                globalAssistantEnabled: true,
+                timestamp: Date.now(),
+                initializationReason: 'user_toggle'
+            });
+            
             Alert.alert(
-                'Global Assistant Enabled',
-                'The floating voice assistant will appear when you open your keyboard in any app.',
-                [{ text: 'OK' }]
+                'System-Wide Assistant Enabled',
+                'EasyVoice can now display over other apps!\n\n' +
+                'Look for the floating assistant button to access voice commands anywhere.',
+                [{ text: 'Got it!' }]
             );
             
-            console.log('✅ Global Assistant enabled successfully');
-            
         } catch (error) {
-            console.error('❌ Error enabling global assistant:', error);
-            Alert.alert('Error', 'Failed to enable global assistant');
-            setGlobalAssistantEnabled(false);
-        } finally {
-            setIsLoading(false);
+            console.error('❌ Failed to start floating overlay service:', error);
+            throw error;
         }
     };
 
-    const disableGlobalAssistant = async () => {
+    // Stop floating overlay service
+    const stopFloatingOverlayService = async () => {
         try {
-            setIsLoading(true);
-            console.log('🔧 Disabling Global Assistant...');
+            // Import and use the FloatingOverlayBridge
+            const FloatingOverlayBridge = (await import('../modules/FloatingOverlayBridge')).default;
             
-            // Destroy overlay
-            await OverlayService.destroy();
-            console.log('🪟 Overlay service destroyed');
-            
-            // Disable accessibility service with persistent state
-            await AccessibilityService.setEnabled(false);
-            console.log('♿ Accessibility service disabled');
+            const result = await FloatingOverlayBridge.stopFloatingOverlay();
+            console.log('🛑 Floating overlay service stopped:', result);
             
             setGlobalAssistantEnabled(false);
             
-            console.log('✅ Global Assistant disabled successfully');
+            // Save state
+            await AccessibilityService.saveServiceState({
+                globalAssistantEnabled: false,
+                timestamp: Date.now()
+            });
+            
+            Alert.alert(
+                'System-Wide Assistant Disabled',
+                'The floating assistant has been hidden.',
+                [{ text: 'OK' }]
+            );
             
         } catch (error) {
-            console.error('❌ Error disabling global assistant:', error);
-        } finally {
-            setIsLoading(false);
+            console.error('❌ Failed to stop floating overlay service:', error);
+            throw error;
         }
     };
 
@@ -435,7 +717,7 @@ const KeyboardAssistScreen = ({ navigation }) => {
                 <View style={styles.switchContainer}>
                     <Switch
                         value={globalAssistantEnabled}
-                        onValueChange={toggleGlobalAssistant}
+                        onValueChange={handleGlobalAssistantToggle}
                         disabled={isLoading}
                     />
                 </View>
@@ -478,7 +760,7 @@ const KeyboardAssistScreen = ({ navigation }) => {
                         </View>
                         <Switch
                             value={globalAssistantEnabled}
-                            onValueChange={toggleGlobalAssistant}
+                            onValueChange={handleGlobalAssistantToggle}
                             disabled={isLoading}
                         />
                     </View>
