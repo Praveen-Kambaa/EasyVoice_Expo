@@ -10,6 +10,7 @@ import {
     KeyboardAvoidingView,
     Platform,
     ScrollView,
+    StatusBar,
     StyleSheet,
     Text,
     TextInput,
@@ -76,76 +77,78 @@ const LoginScreen = ({ navigation }) => {
     };
 
     return (
-        <KeyboardAvoidingView 
-            style={styles.container}
-            behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-            keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 20}
-        >
-            <ScrollView 
-                style={styles.scrollView}
-                contentContainerStyle={styles.scrollContent}
-                showsVerticalScrollIndicator={false}
-                keyboardShouldPersistTaps="handled"
-                automaticallyAdjustContentInsets={false}
+        <View style={styles.container}>
+            <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
+            <KeyboardAvoidingView 
+                style={styles.keyboardContainer}
+                behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+                keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 20}
             >
-                <View style={styles.content}>
-                    {/* Logo/Icon Section */}
-                    <View style={styles.logoSection}>
-                        <View style={styles.logoContainer}>
-                            <Text style={styles.logoIcon}>🎙</Text>
-                        </View>
-                        <Text style={styles.appTitle}>Voice Notes</Text>
-                        <Text style={styles.appSubtitle}>Your personal voice recording app</Text>
-                    </View>
-
-                    {/* Login Form */}
-                    <View style={styles.formSection}>
-                        <View style={styles.inputContainer}>
-                            <Text style={styles.inputLabel}>Email</Text>
-                            <TextInput
-                                style={styles.input}
-                                placeholder="Enter your email"
-                                placeholderTextColor="#8E8E93"
-                                value={email}
-                                onChangeText={setEmail}
-                                keyboardType="email-address"
-                                autoCapitalize="none"
-                                autoCorrect={false}
-                                returnKeyType="next"
-                                blurOnSubmit={false}
-                                onSubmitEditing={() => {
-                                    // Focus password field when email is submitted
-                                    passwordInputRef.current?.focus();
-                                }}
-                            />
+                <ScrollView 
+                    style={styles.scrollView}
+                    contentContainerStyle={styles.scrollContent}
+                    showsVerticalScrollIndicator={false}
+                    keyboardShouldPersistTaps="handled"
+                >
+                    <View style={styles.content}>
+                        {/* Logo/Icon Section */}
+                        <View style={styles.logoSection}>
+                            <View style={styles.logoContainer}>
+                                <Text style={styles.logoIcon}>🎙️</Text>
+                            </View>
+                            <Text style={styles.appTitle}>EasyVoice</Text>
+                            <Text style={styles.appSubtitle}>Your Voice Assistant Hub</Text>
                         </View>
 
-                        <View style={styles.inputContainer}>
-                            <Text style={styles.inputLabel}>Password</Text>
-                            <TextInput
-                                ref={passwordInputRef}
-                                style={styles.input}
-                                placeholder="Enter your password"
-                                placeholderTextColor="#8E8E93"
-                                value={password}
-                                onChangeText={setPassword}
-                                secureTextEntry
-                                returnKeyType="done"
-                                onSubmitEditing={handleLogin}
-                            />
-                        </View>
+                        {/* Login Form */}
+                        <View style={styles.formSection}>
+                            <View style={styles.inputContainer}>
+                                <Text style={styles.inputLabel}>Email Address</Text>
+                                <TextInput
+                                    style={styles.input}
+                                    placeholder="Enter your email"
+                                    placeholderTextColor="#8E8E93"
+                                    value={email}
+                                    onChangeText={setEmail}
+                                    keyboardType="email-address"
+                                    autoCapitalize="none"
+                                    autoCorrect={false}
+                                    returnKeyType="next"
+                                    blurOnSubmit={false}
+                                    onSubmitEditing={() => {
+                                        // Focus password field when email is submitted
+                                        passwordInputRef.current?.focus();
+                                    }}
+                                />
+                            </View>
 
-                        <TouchableOpacity 
-                            style={styles.forgotPasswordButton}
-                            onPress={handleForgotPassword}
-                        >
-                            <Text style={styles.forgotPasswordText}>Forgot Password?</Text>
-                        </TouchableOpacity>
+                            <View style={styles.inputContainer}>
+                                <Text style={styles.inputLabel}>Password</Text>
+                                <TextInput
+                                    ref={passwordInputRef}
+                                    style={styles.input}
+                                    placeholder="Enter your password"
+                                    placeholderTextColor="#8E8E93"
+                                    value={password}
+                                    onChangeText={setPassword}
+                                    secureTextEntry
+                                    returnKeyType="done"
+                                    onSubmitEditing={handleLogin}
+                                />
+                            </View>
 
-                        <TouchableOpacity
-                            style={[styles.loginButton, isLoading && styles.loginButtonDisabled]}
-                            onPress={handleLogin}
+                            <TouchableOpacity 
+                                style={styles.forgotPasswordButton}
+                                onPress={handleForgotPassword}
+                            >
+                                <Text style={styles.forgotPasswordText}>Forgot Password?</Text>
+                            </TouchableOpacity>
+
+                            <TouchableOpacity
+                                style={[styles.loginButton, isLoading && styles.loginButtonDisabled]}
+                                onPress={handleLogin}
                             disabled={isLoading}
+                            activeOpacity={0.8}
                         >
                             {isLoading ? (
                                 <ActivityIndicator color="#FFFFFF" size="small" />
@@ -157,6 +160,7 @@ const LoginScreen = ({ navigation }) => {
                         <TouchableOpacity 
                             style={styles.signUpButton}
                             onPress={handleSignUp}
+                            activeOpacity={0.6}
                         >
                             <Text style={styles.signUpText}>
                                 Don't have an account? <Text style={styles.signUpLink}>Sign Up</Text>
@@ -166,106 +170,123 @@ const LoginScreen = ({ navigation }) => {
 
                     {/* Demo Credentials */}
                     <View style={styles.demoSection}>
-                        <Text style={styles.demoTitle}>Demo Credentials:</Text>
+                        <Text style={styles.demoTitle}>🔑 Demo Credentials</Text>
                         <Text style={styles.demoText}>Email: test@example.com</Text>
                         <Text style={styles.demoText}>Password: password</Text>
                     </View>
                 </View>
             </ScrollView>
         </KeyboardAvoidingView>
+    </View>
     );
 };
 
 const styles = StyleSheet.create({
     container: {
         flex: 1,
-        backgroundColor: '#FFFFFF',
+        backgroundColor: '#F8F9FA',
+    },
+    keyboardContainer: {
+        flex: 1,
     },
     scrollView: {
         flex: 1,
     },
     scrollContent: {
         flexGrow: 1,
+        paddingVertical: 40,
     },
     content: {
         flex: 1,
-        paddingHorizontal: width < 768 ? 24 : 32,
-        paddingVertical: width < 768 ? 40 : 60,
+        paddingHorizontal: 24,
         justifyContent: 'center',
-        minHeight: height,
+        minHeight: height - 80,
     },
     logoSection: {
         alignItems: 'center',
-        marginBottom: width < 768 ? 60 : 80,
+        marginBottom: 50,
     },
     logoContainer: {
-        width: width < 768 ? 80 : 96,
-        height: width < 768 ? 80 : 96,
-        borderRadius: width < 768 ? 40 : 48,
-        backgroundColor: '#F2F2F7',
+        width: 90,
+        height: 90,
+        borderRadius: 24,
+        backgroundColor: '#FFFFFF',
         justifyContent: 'center',
         alignItems: 'center',
-        marginBottom: width < 768 ? 20 : 24,
+        marginBottom: 24,
+        shadowColor: '#000',
+        shadowOffset: { width: 0, height: 4 },
+        shadowOpacity: 0.1,
+        shadowRadius: 12,
+        elevation: 8,
     },
     logoIcon: {
-        fontSize: width < 768 ? 40 : 48,
+        fontSize: 42,
     },
     appTitle: {
-        fontSize: width < 768 ? 32 : 38,
+        fontSize: 34,
         fontWeight: '700',
-        color: '#000000',
+        color: '#1C1C1E',
         marginBottom: 8,
         letterSpacing: -0.5,
     },
     appSubtitle: {
-        fontSize: width < 768 ? 16 : 18,
+        fontSize: 17,
         color: '#8E8E93',
-        fontWeight: '400',
+        fontWeight: '500',
         textAlign: 'center',
     },
     formSection: {
-        marginBottom: width < 768 ? 40 : 60,
+        marginBottom: 40,
     },
     inputContainer: {
-        marginBottom: width < 768 ? 20 : 24,
+        marginBottom: 20,
     },
     inputLabel: {
-        fontSize: width < 768 ? 16 : 17,
+        fontSize: 16,
         fontWeight: '600',
-        color: '#000000',
+        color: '#1C1C1E',
         marginBottom: 8,
     },
     input: {
-        borderWidth: 1,
+        borderWidth: 1.5,
         borderColor: '#E5E5EA',
         borderRadius: 12,
-        paddingHorizontal: width < 768 ? 16 : 20,
-        paddingVertical: width < 768 ? 14 : 16,
-        fontSize: width < 768 ? 16 : 17,
-        color: '#000000',
+        paddingHorizontal: 16,
+        paddingVertical: 14,
+        fontSize: 16,
+        color: '#1C1C1E',
         backgroundColor: '#FFFFFF',
+        fontWeight: '500',
     },
     forgotPasswordButton: {
         alignSelf: 'flex-end',
-        marginBottom: width < 768 ? 24 : 32,
+        marginBottom: 28,
     },
     forgotPasswordText: {
-        fontSize: width < 768 ? 14 : 15,
+        fontSize: 15,
         color: '#007AFF',
-        fontWeight: '500',
+        fontWeight: '600',
     },
     loginButton: {
         backgroundColor: '#007AFF',
         borderRadius: 12,
-        paddingVertical: width < 768 ? 16 : 18,
+        paddingVertical: 16,
         alignItems: 'center',
-        marginBottom: width < 768 ? 20 : 24,
+        marginBottom: 20,
+        shadowColor: '#007AFF',
+        shadowOffset: { width: 0, height: 4 },
+        shadowOpacity: 0.3,
+        shadowRadius: 8,
+        elevation: 4,
     },
     loginButtonDisabled: {
         backgroundColor: '#C6C6C8',
+        shadowOpacity: 0,
+        elevation: 0,
     },
     loginButtonText: {
-        fontSize: width < 768 ? 17 : 18,
+        fontSize: 17,
         fontWeight: '600',
         color: '#FFFFFF',
     },
@@ -273,31 +294,36 @@ const styles = StyleSheet.create({
         alignItems: 'center',
     },
     signUpText: {
-        fontSize: width < 768 ? 15 : 16,
+        fontSize: 15,
         color: '#8E8E93',
-        fontWeight: '400',
+        fontWeight: '500',
     },
     signUpLink: {
         color: '#007AFF',
         fontWeight: '600',
     },
     demoSection: {
-        backgroundColor: '#F2F2F7',
-        borderRadius: 12,
-        padding: width < 768 ? 16 : 20,
+        backgroundColor: '#FFFFFF',
+        borderRadius: 16,
+        padding: 20,
         alignItems: 'center',
+        shadowColor: '#000',
+        shadowOffset: { width: 0, height: 2 },
+        shadowOpacity: 0.05,
+        shadowRadius: 8,
+        elevation: 2,
     },
     demoTitle: {
-        fontSize: width < 768 ? 14 : 15,
+        fontSize: 15,
         fontWeight: '600',
         color: '#8E8E93',
-        marginBottom: 8,
+        marginBottom: 12,
     },
     demoText: {
-        fontSize: width < 768 ? 13 : 14,
+        fontSize: 14,
         color: '#8E8E93',
-        fontWeight: '400',
-        marginBottom: 2,
+        fontWeight: '500',
+        marginBottom: 4,
     },
 });
 

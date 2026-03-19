@@ -1,6 +1,6 @@
 // API Configuration
 export const API_CONFIG = {
-  BASE_URL: 'http://192.168.0.232/api',
+  BASE_URL: 'http://192.168.0.231:3001/api', // Updated to match the user's change
   ENDPOINTS: {
     VOICE_TRANSCRIBE: '/voice/transcribe',
     VOICE_UPLOAD: '/voice/upload',

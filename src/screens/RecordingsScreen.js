@@ -5,12 +5,15 @@ import {
     ActivityIndicator,
     Alert,
     Dimensions,
+    RefreshControl,
     ScrollView,
+    StatusBar,
     StyleSheet,
     Text,
     TouchableOpacity,
-    View,
+    View
 } from 'react-native';
+import { checkAudioFileExists } from '../utils/fileUtils';
 
 const { width, height } = Dimensions.get('window');
 
@@ -19,6 +22,7 @@ const RecordingsScreen = ({ navigation }) => {
     const [isLoading, setIsLoading] = useState(true);
     const [playingId, setPlayingId] = useState(null);
     const [sound, setSound] = useState(null);
+    const [refreshing, setRefreshing] = useState(false);
 
     useEffect(() => {
         loadRecordings();
@@ -36,21 +40,34 @@ const RecordingsScreen = ({ navigation }) => {
             const storedRecordings = await AsyncStorage.getItem('voiceRecordings');
             const parsedRecordings = storedRecordings ? JSON.parse(storedRecordings) : [];
             
-            // Filter out any invalid recordings and ensure they have required fields
-            const validRecordings = parsedRecordings.filter(recording => 
-                recording && recording.id && recording.uri
-            ).map(recording => ({
-                ...recording,
-                id: recording.id || Date.now().toString(),
-                date: recording.date || new Date().toISOString(),
-                transcription: recording.transcription || '',
-                duration: recording.duration || 0,
-                size: recording.size || 0,
-                uploadStatus: recording.uploadStatus || 'pending'
-            }));
+            // Filter out any invalid recordings and check if files exist
+            const validRecordings = [];
+            for (const recording of parsedRecordings) {
+                if (!recording || !recording.id || !recording.uri) {
+                    console.log('⚠️ Skipping invalid recording:', recording);
+                    continue;
+                }
+                
+                // Check if the audio file still exists
+                const fileExists = await checkAudioFileExists(recording.uri);
+                if (!fileExists) {
+                    console.log('⚠️ Skipping recording with missing file:', recording.uri);
+                    continue;
+                }
+                
+                validRecordings.push({
+                    ...recording,
+                    id: recording.id || Date.now().toString(),
+                    date: recording.date || new Date().toISOString(),
+                    transcription: recording.transcription || '',
+                    duration: recording.duration || 0,
+                    size: recording.size || 0,
+                    uploadStatus: recording.uploadStatus || 'pending'
+                });
+            }
             
             setRecordings(validRecordings.reverse()); // Show newest first
-            console.log(`📁 Loaded ${validRecordings.length} recordings`);
+            console.log(`📁 Loaded ${validRecordings.length} valid recordings (skipped ${parsedRecordings.length - validRecordings.length} invalid ones)`);
         } catch (error) {
             console.error('❌ Error loading recordings:', error);
             // Set empty array to prevent crashes
@@ -71,6 +88,25 @@ const RecordingsScreen = ({ navigation }) => {
 
     const playRecording = async (recording) => {
         try {
+            // Check if the audio file exists before attempting playback
+            const fileExists = await checkAudioFileExists(recording.uri);
+            if (!fileExists) {
+                console.error('❌ Audio file not found:', recording.uri);
+                Alert.alert(
+                    'File Not Found', 
+                    'The audio file for this recording could not be found. It may have been deleted or moved.',
+                    [
+                        { text: 'OK', style: 'default' },
+                        { 
+                            text: 'Delete Recording', 
+                            style: 'destructive',
+                            onPress: () => deleteRecording(recording.id)
+                        }
+                    ]
+                );
+                return;
+            }
+
             // Stop any currently playing sound
             if (sound) {
                 await sound.unloadAsync();
@@ -82,6 +118,7 @@ const RecordingsScreen = ({ navigation }) => {
                 playsInSilentModeIOS: true,
             });
 
+            console.log('🔊 Playing recording:', recording.uri);
             const { sound: newSound } = await Audio.Sound.createAsync(
                 { uri: recording.uri },
                 { shouldPlay: true }
@@ -99,7 +136,7 @@ const RecordingsScreen = ({ navigation }) => {
             });
 
         } catch (error) {
-            console.error('Error playing recording:', error);
+            console.error('❌ Error playing recording:', error);
             Alert.alert('Error', `Failed to play recording: ${error.message}`);
             setPlayingId(null);
         }
@@ -161,20 +198,26 @@ const RecordingsScreen = ({ navigation }) => {
         <View key={item.id || `recording-${index}`} style={styles.recordingItem}>
             <View style={styles.recordingInfo}>
                 <View style={styles.recordingHeader}>
-                    <Text style={styles.recordingTitle}>Recording {item.id || 'Unknown'}</Text>
-                    <Text style={styles.recordingDate}>{formatDate(item.date || new Date().toISOString())}</Text>
+                    <View style={styles.recordingTitleContainer}>
+                        <Text style={styles.recordingIcon}>🎙️</Text>
+                        <View>
+                            <Text style={styles.recordingTitle}>Voice Recording {index + 1}</Text>
+                            <Text style={styles.recordingDate}>{formatDate(item.date || new Date().toISOString())}</Text>
+                        </View>
+                    </View>
+                    <View style={[styles.statusBadge]}>
+                        <Text style={styles.statusText}>{item.uploadStatus || 'pending'}</Text>
+                    </View>
                 </View>
-                <Text style={styles.recordingTranscription} numberOfLines={2}>
-                    {item.transcription || 'No transcription available'}
-                </Text>
-                <View style={styles.recordingMeta}>
-                    <Text style={styles.recordingDuration}>
-                        Duration: {formatDuration(item.duration || 0)}
-                    </Text>
-                    <Text style={styles.recordingSize}>
-                        Size: {item.size ? `${(item.size / 1024 / 1024).toFixed(2)} MB` : 'Unknown'}
-                    </Text>
-                </View>
+                
+                {item.transcription && (
+                    <View style={styles.transcriptionContainer}>
+                        <Text style={styles.transcriptionLabel}>Transcription:</Text>
+                        <Text style={styles.recordingTranscription} numberOfLines={3}>
+                            {item.transcription}
+                        </Text>
+                    </View>
+                )}
             </View>
             <View style={styles.recordingActions}>
                 <TouchableOpacity
@@ -184,6 +227,7 @@ const RecordingsScreen = ({ navigation }) => {
                         playingId === item.id && styles.playingButtonActive
                     ]}
                     onPress={() => playingId === item.id ? stopRecording() : playRecording(item)}
+                    activeOpacity={0.8}
                 >
                     <Text style={styles.actionButtonText}>
                         {playingId === item.id ? '⏸' : '▶'}
@@ -192,29 +236,42 @@ const RecordingsScreen = ({ navigation }) => {
                 <TouchableOpacity
                     style={[styles.actionButton, styles.deleteButton]}
                     onPress={() => deleteRecording(item.id)}
+                    activeOpacity={0.8}
                 >
-                    <Text style={styles.actionButtonText}>×</Text>
+                    <Text style={styles.actionButtonText}>🗑</Text>
                 </TouchableOpacity>
             </View>
         </View>
     );
 
+    const onRefresh = async () => {
+        setRefreshing(true);
+        await loadRecordings();
+        setRefreshing(false);
+    };
+
     if (isLoading) {
         return (
-            <View style={styles.loadingContainer}>
-                <ActivityIndicator size="large" color="#007AFF" />
-                <Text style={styles.loadingText}>Loading recordings...</Text>
+            <View style={styles.container}>
+                <StatusBar barStyle="dark-content" backgroundColor="#F8F9FA" />
+                <View style={styles.loadingContainer}>
+                    <ActivityIndicator size="large" color="#007AFF" />
+                    <Text style={styles.loadingText}>Loading recordings...</Text>
+                </View>
             </View>
         );
     }
 
     return (
         <View style={styles.container}>
+            <StatusBar barStyle="dark-content" backgroundColor="#F8F9FA" />
+            
             {/* Header */}
             <View style={styles.header}>
                 <TouchableOpacity
                     style={styles.backButton}
                     onPress={() => navigation.goBack()}
+                    activeOpacity={0.6}
                 >
                     <Text style={styles.backButtonText}>←</Text>
                 </TouchableOpacity>
@@ -222,10 +279,22 @@ const RecordingsScreen = ({ navigation }) => {
                 <View style={styles.placeholder} />
             </View>
 
-            <ScrollView style={styles.content} showsVerticalScrollIndicator={false}>
+            <ScrollView 
+                style={styles.content} 
+                showsVerticalScrollIndicator={false}
+                refreshControl={
+                    <RefreshControl
+                        refreshing={refreshing}
+                        onRefresh={onRefresh}
+                        colors={['#007AFF']}
+                    />
+                }
+            >
                 {recordings.length === 0 ? (
                     <View style={styles.emptyContainer}>
-                        <Text style={styles.emptyIcon}>🎙</Text>
+                        <View style={styles.emptyIconContainer}>
+                            <Text style={styles.emptyIcon}>🎙️</Text>
+                        </View>
                         <Text style={styles.emptyTitle}>No Recordings Yet</Text>
                         <Text style={styles.emptySubtitle}>
                             Start recording to see your voice notes here
@@ -233,6 +302,7 @@ const RecordingsScreen = ({ navigation }) => {
                         <TouchableOpacity
                             style={styles.emptyButton}
                             onPress={() => navigation.navigate('VoiceAssist')}
+                            activeOpacity={0.8}
                         >
                             <Text style={styles.emptyButtonText}>Go to Voice Assistant</Text>
                         </TouchableOpacity>

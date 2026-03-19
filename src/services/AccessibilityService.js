@@ -1,8 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Alert, AppState, Linking, Platform } from 'react-native';
-import {
-    checkOverlayPermission
-} from '../modules/ExpoPermissionModule';
+import { checkOverlayPermission } from '../services/SimpleOverlayPermission';
 import NativeTextInjection from './NativeTextInjection';
 
 class AccessibilityService {
@@ -51,7 +49,7 @@ class AccessibilityService {
     });
   }
 
-  // Native permission check using ExpoPermissionModule
+  // Native permission check using SimpleOverlayPermission
   async performNativePermissionCheck() {
     if (Platform.OS !== 'android') {
       console.warn('⚠️ Not on Android, permission not needed');
@@ -59,10 +57,10 @@ class AccessibilityService {
     }
 
     try {
-      console.log('🔍 Using ExpoPermissionModule for overlay permission check...');
+      console.log('🔍 Using SimpleOverlayPermission for overlay permission check...');
       
       const result = await checkOverlayPermission();
-      console.log('📱 ExpoPermissionModule result:', result);
+      console.log('📱 SimpleOverlayPermission result:', result);
       
       const hasPermission = result.granted || false;
       
@@ -84,7 +82,7 @@ class AccessibilityService {
       
       return hasPermission;
     } catch (error) {
-      console.error('❌ ExpoPermissionModule check failed:', error);
+      console.error('❌ SimpleOverlayPermission check failed:', error);
       return false;
     }
   }
@@ -280,7 +278,7 @@ class AccessibilityService {
       console.log('🚀 Initializing System-Wide Assistant...');
       
       // Check overlay permission first
-      const permissionResult = await this.checkOverlayPermission();
+      const permissionResult = await this.performNativePermissionCheck();
       
       if (!permissionResult.granted) {
         console.log('⚠️ Overlay permission required for System-Wide Assistant');
@@ -356,19 +354,59 @@ class AccessibilityService {
     }
     
     try {
-      // Load saved state first
-      const savedState = await this.loadServiceState();
-      if (savedState && savedState.accessibilityEnabled) {
-        console.log('Accessibility enabled from saved state');
-        return true;
+      console.log('🔍 Checking actual Android accessibility service state...');
+      
+      // Method 1: Try to check using native module if available
+      if (NativeTextInjection.isAvailable()) {
+        try {
+          const nativeResult = await NativeTextInjection.checkAccessibilityService();
+          console.log('📱 Native accessibility check result:', nativeResult);
+          if (typeof nativeResult === 'boolean') {
+            return { enabled: nativeResult, method: 'native_module' };
+          }
+        } catch (nativeError) {
+          console.warn('⚠️ Native accessibility check failed:', nativeError.message);
+        }
       }
-
-      // This would require native module integration
-      // For now, we'll use the current state
-      return this.isEnabled;
+      
+      // Method 2: Try using React Native's built-in accessibility check
+      try {
+        const { default: AccessibilityInfo } = await import('react-native');
+        
+        // Use the correct API method
+        if (AccessibilityInfo.isReduceMotionEnabled) {
+          // Try to get accessibility state
+          const isEnabled = await AccessibilityInfo.isReduceMotionEnabled();
+          console.log('🔊 AccessibilityInfo.isReduceMotionEnabled result:', isEnabled);
+          
+          // This is a proxy for accessibility being enabled
+          return { enabled: isEnabled, method: 'accessibility_info' };
+        } else if (AccessibilityInfo.fetch) {
+          // Alternative method
+          const accessibilityConfig = await AccessibilityInfo.fetch();
+          console.log('🔊 AccessibilityInfo.fetch result:', accessibilityConfig);
+          return { enabled: accessibilityConfig.reduceMotionEnabled, method: 'accessibility_info_fetch' };
+        } else {
+          console.warn('⚠️ No suitable AccessibilityInfo methods available');
+        }
+      } catch (accessibilityError) {
+        console.warn('⚠️ AccessibilityInfo check failed:', accessibilityError.message);
+      }
+      
+      // Method 3: Check saved state as fallback
+      const savedState = await this.loadServiceState();
+      if (savedState && savedState.accessibilityEnabled !== undefined) {
+        console.log('💾 Using saved accessibility state:', savedState.accessibilityEnabled);
+        return { enabled: savedState.accessibilityEnabled, method: 'saved_state' };
+      }
+      
+      // Method 4: Default to current internal state as last resort
+      console.log('⚠️ Using internal accessibility state as fallback:', this.isEnabled);
+      return { enabled: this.isEnabled, method: 'internal_state' };
+      
     } catch (error) {
-      console.error('Error checking accessibility service:', error);
-      return false;
+      console.error('❌ Error checking accessibility service:', error);
+      return { enabled: false, method: 'error', error: error.message };
     }
   }
 

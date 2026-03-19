@@ -2,6 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Audio } from 'expo-av';
 import { useState } from 'react';
 import { transcribeAudio } from '../api';
+import { getAudioFileMetadata, moveAudioToPermanentStorage } from '../utils/fileUtils';
 
 const useVoice = (language = 'en') => {
   const [isRecording, setIsRecording] = useState(false);
@@ -9,26 +10,53 @@ const useVoice = (language = 'en') => {
   const [text, setText] = useState('');
   const [audioPath, setAudioPath] = useState(null);
   const [recording, setRecording] = useState(null);
+  const [transcriptionData, setTranscriptionData] = useState(null); // Add this to store full API response
 
   const saveRecordingToStorage = async (uri, transcription) => {
     try {
+      // Move the temporary recording to permanent storage
+      const permanentUri = await moveAudioToPermanentStorage(uri);
+      
+      // Get file metadata
+      const metadata = await getAudioFileMetadata(permanentUri);
+      
       const recordings = await AsyncStorage.getItem('voiceRecordings');
       const parsedRecordings = recordings ? JSON.parse(recordings) : [];
       
       const newRecording = {
         id: Date.now().toString(),
-        uri: uri,
+        uri: permanentUri,
         transcription: transcription,
         date: new Date().toISOString(),
         duration: 0, // Will be updated when we implement duration tracking
-        size: 0, // Will be updated when we implement size tracking
+        size: metadata?.size || 0,
       };
       
       const updatedRecordings = [newRecording, ...parsedRecordings];
       await AsyncStorage.setItem('voiceRecordings', JSON.stringify(updatedRecordings));
-      console.log('Recording saved to local storage');
+      console.log('✅ Recording saved to permanent storage:', permanentUri);
     } catch (error) {
-      console.error('Error saving recording to storage:', error);
+      console.error('❌ Error saving recording to storage:', error);
+      // Fallback: save with temporary URI if permanent storage fails
+      try {
+        const recordings = await AsyncStorage.getItem('voiceRecordings');
+        const parsedRecordings = recordings ? JSON.parse(recordings) : [];
+        
+        const newRecording = {
+          id: Date.now().toString(),
+          uri: uri,
+          transcription: transcription,
+          date: new Date().toISOString(),
+          duration: 0,
+          size: 0,
+        };
+        
+        const updatedRecordings = [newRecording, ...parsedRecordings];
+        await AsyncStorage.setItem('voiceRecordings', JSON.stringify(updatedRecordings));
+        console.log('⚠️ Recording saved to temporary storage as fallback');
+      } catch (fallbackError) {
+        console.error('❌ Fallback storage also failed:', fallbackError);
+      }
     }
   };
 
@@ -48,6 +76,7 @@ const useVoice = (language = 'en') => {
       setRecording(recording);
       setIsRecording(true);
       setText(''); // Clear previous text
+      setTranscriptionData(null); // Clear previous transcription data
       console.log('Recording started');
     } catch (err) {
       console.error('Failed to start recording', err);
@@ -70,11 +99,13 @@ const useVoice = (language = 'en') => {
       console.log(" Uploading audio to transcription API...");
       const result = await transcribeAudio(uri);
       
-      console.log(" Transcription result:", result);
+      console.log(" Transcription result:", JSON.stringify(result, null, 2));
       
       if (result.success) {
         setText(result.text);
+        setTranscriptionData(result.data); // Store the full API response data
         console.log(" Transcription successful:", result.text);
+        console.log(" Full transcription data:", JSON.stringify(result.data, null, 2));
         
         // Save recording to local storage
         await saveRecordingToStorage(uri, result.text);
@@ -104,6 +135,7 @@ const useVoice = (language = 'en') => {
     isProcessing,
     text,
     audioPath,
+    transcriptionData, // Expose the full transcription data
     startRecording,
     stopRecording,
     setText,

@@ -1,4 +1,4 @@
-import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { ScrollView, StatusBar, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 
 const menuItems = [
   {
@@ -35,37 +35,127 @@ const menuItems = [
   },
 ];
 
-const MenuButton = ({ title, onPress }) => (
-  <TouchableOpacity style={styles.card} onPress={onPress}>
-    <Text style={styles.text}>{title}</Text>
+const MenuButton = ({ item, onPress }) => (
+  <TouchableOpacity 
+    style={[styles.card, { borderLeftColor: item.color }]} 
+    onPress={onPress}
+    activeOpacity={0.7}
+  >
+    <View style={styles.cardContent}>
+      <View style={[styles.iconContainer, { backgroundColor: item.color + '20' }]}>
+        <Text style={styles.icon}>{item.icon}</Text>
+      </View>
+      <View style={styles.textContainer}>
+        <Text style={styles.title}>{item.title}</Text>
+        <Text style={styles.subtitle}>{item.subtitle}</Text>
+      </View>
+      <Text style={styles.arrow}>›</Text>
+    </View>
   </TouchableOpacity>
 );
 
 export default function HomeScreen({ navigation }) {
   return (
     <View style={styles.container}>
-      <Text style={styles.title}>Assist Hub</Text>
+      <StatusBar barStyle="dark-content" backgroundColor="#F8F9FA" />
+      <ScrollView 
+        style={styles.scrollView}
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}
+      >
+        <View style={styles.header}>
+          <Text style={styles.mainTitle}>EasyVoice</Text>
+          <Text style={styles.subtitleText}>Your Voice Assistant Hub</Text>
+        </View>
 
-      {menuItems.map((item) => (
-        <MenuButton
-          key={item.id}
-          title={item.icon + ' ' + item.title}
-          onPress={() => navigation.navigate(item.screen)}
-        />
-      ))}
+        <View style={styles.menuContainer}>
+          {menuItems.map((item) => (
+            <MenuButton
+              key={item.id}
+              item={item}
+              onPress={() => navigation.navigate(item.screen)}
+            />
+          ))}
+        </View>
+      </ScrollView>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, justifyContent: 'center', padding: 20 },
-  title: { fontSize: 32, fontWeight: 'bold', marginBottom: 30 },
-  card: {
+  container: {
+    flex: 1,
+    backgroundColor: '#F8F9FA',
+  },
+  scrollView: {
+    flex: 1,
+  },
+  scrollContent: {
     padding: 20,
-    backgroundColor: '#FFF',
+    paddingTop: 60,
+  },
+  header: {
+    marginBottom: 40,
+    alignItems: 'center',
+  },
+  mainTitle: {
+    fontSize: 36,
+    fontWeight: '700',
+    color: '#1C1C1E',
+    marginBottom: 8,
+  },
+  subtitleText: {
+    fontSize: 16,
+    color: '#8E8E93',
+    fontWeight: '500',
+  },
+  menuContainer: {
+    gap: 16,
+  },
+  card: {
+    backgroundColor: '#FFFFFF',
     borderRadius: 16,
-    marginBottom: 15,
+    marginBottom: 4,
+    borderLeftWidth: 4,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 8,
     elevation: 3,
   },
-  text: { fontSize: 18, fontWeight: '600' },
+  cardContent: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 20,
+  },
+  iconContainer: {
+    width: 56,
+    height: 56,
+    borderRadius: 16,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginRight: 16,
+  },
+  icon: {
+    fontSize: 24,
+  },
+  textContainer: {
+    flex: 1,
+  },
+  title: {
+    fontSize: 18,
+    fontWeight: '600',
+    color: '#1C1C1E',
+    marginBottom: 4,
+  },
+  subtitle: {
+    fontSize: 14,
+    color: '#8E8E93',
+    fontWeight: '500',
+  },
+  arrow: {
+    fontSize: 24,
+    color: '#C7C7CC',
+    fontWeight: '300',
+  },
 });

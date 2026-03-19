@@ -1,4 +1,5 @@
 import { Audio } from 'expo-av';
+import { checkAudioFileExists } from './fileUtils';
 
 class AudioManager {
     constructor() {
@@ -233,6 +234,12 @@ class AudioManager {
     // Play audio file
     async playSound(uri) {
         try {
+            // Check if the audio file exists before attempting playback
+            const fileExists = await checkAudioFileExists(uri);
+            if (!fileExists) {
+                throw new Error(`Audio file not found: ${uri}`);
+            }
+
             // Stop any existing recording or playback
             await this.stopAll();
 

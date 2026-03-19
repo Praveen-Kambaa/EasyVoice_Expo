@@ -1,6 +1,8 @@
 package com.easyvoice.app
 
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import com.facebook.react.bridge.ReactApplicationContext
@@ -63,6 +65,77 @@ class PermissionModule(reactContext: ReactApplicationContext) : ReactContextBase
             promise.resolve(result)
         } catch (e: Exception) {
             promise.reject("ACCESSIBILITY_ERROR", "Failed to check accessibility permission: ${e.message}", e)
+        }
+    }
+
+    @ReactMethod
+    fun requestOverlayPermission(promise: Promise) {
+        try {
+            val context = reactContext.applicationContext
+            
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                val hasPermission = Settings.canDrawOverlays(context)
+                
+                if (hasPermission) {
+                    // Already granted
+                    val result = Arguments.createMap()
+                    result.putBoolean("granted", true)
+                    result.putString("method", "already_granted")
+                    result.putString("message", "Overlay permission already granted")
+                    promise.resolve(result)
+                } else {
+                    // Need to request - open settings
+                    try {
+                        val intent = Intent(
+                            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                            Uri.parse("package:" + context.packageName)
+                        )
+                        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        
+                        context.startActivity(intent)
+                        
+                        val result = Arguments.createMap()
+                        result.putBoolean("granted", false)
+                        result.putString("method", "settings_opened")
+                        result.putString("message", "Please enable 'Display over other apps' permission in settings")
+                        promise.resolve(result)
+                    } catch (e: Exception) {
+                        promise.reject("INTENT_ERROR", "Failed to open overlay settings: ${e.message}", e)
+                    }
+                }
+            } else {
+                // Not needed on older versions
+                val result = Arguments.createMap()
+                result.putBoolean("granted", true)
+                result.putString("method", "not_required_old_version")
+                promise.resolve(result)
+            }
+        } catch (e: Exception) {
+            promise.reject("PERMISSION_ERROR", "Failed to request overlay permission: ${e.message}", e)
+        }
+    }
+
+    @ReactMethod
+    fun requestAccessibilityPermission(promise: Promise) {
+        try {
+            val context = reactContext.applicationContext
+            
+            try {
+                val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                
+                context.startActivity(intent)
+                
+                val result = Arguments.createMap()
+                result.putBoolean("opened", true)
+                result.putString("method", "accessibility_settings_opened")
+                result.putString("message", "Accessibility settings opened. Please find 'EasyVoice System Assistant' and enable it.")
+                promise.resolve(result)
+            } catch (e: Exception) {
+                promise.reject("INTENT_ERROR", "Failed to open accessibility settings: ${e.message}", e)
+            }
+        } catch (e: Exception) {
+            promise.reject("ACCESSIBILITY_SETTINGS_ERROR", "Failed to open accessibility settings: ${e.message}", e)
         }
     }
 

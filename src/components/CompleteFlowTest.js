@@ -25,11 +25,25 @@ const CompleteFlowTest = () => {
     try {
       setPermissionStatus(prev => ({ ...prev, checking: true }));
       
+      // Check if modules are available
+      console.log('🔍 Checking module availability...');
+      const isFloatingOverlayAvailable = FloatingOverlayBridge.isAvailable();
+      console.log('FloatingOverlayBridge available:', isFloatingOverlayAvailable);
+      
+      if (!isFloatingOverlayAvailable) {
+        console.error('❌ FloatingOverlayBridge not available');
+        setPermissionStatus(prev => ({ ...prev, checking: false }));
+        Alert.alert('Error', 'Floating overlay module not available on this platform');
+        return;
+      }
+      
       // Check overlay permission
       const overlayResult = await FloatingOverlayBridge.checkOverlayPermission();
+      console.log('Overlay permission result:', overlayResult);
       
       // Check accessibility service
       const accessibilityResult = await FloatingOverlayBridge.checkAccessibilityService();
+      console.log('Accessibility service result:', accessibilityResult);
       
       setPermissionStatus({
         overlay: overlayResult.granted,
@@ -37,14 +51,15 @@ const CompleteFlowTest = () => {
         checking: false
       });
       
-      console.log('Permission status:', {
+      console.log('✅ Permission check completed:', {
         overlay: overlayResult.granted,
         accessibility: accessibilityResult.enabled
       });
       
     } catch (error) {
-      console.error('Error checking permissions:', error);
+      console.error('❌ Error checking permissions:', error);
       setPermissionStatus(prev => ({ ...prev, checking: false }));
+      Alert.alert('Error', 'Failed to check permissions: ' + error.message);
     }
   };
 
